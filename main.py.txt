@@ -1,0 +1,294 @@
+"""
+Weather Diary (Дневник погоды)
+GUI-приложение для добавления, просмотра и фильтрации записей о погоде.
+Данные сохраняются в JSON-файл.
+"""
+
+import json
+import os
+import tkinter as tk
+from tkinter import messagebox
+from datetime import datetime
+
+
+class WeatherDiaryApp:
+    """Класс приложения для работы с дневником погоды"""
+
+    def __init__(self, root: tk.Tk) -> None:
+        """Инициализация приложения: окно, виджеты, загрузка данных"""
+        self.root = root
+        self.root.title("Weather Diary — Дневник погоды")
+        self.root.geometry("650x600")
+        self.root.resizable(False, False)
+
+        self.filename = "weather_diary.json"
+        self.records = []
+
+        self._create_widgets()
+        self._load_from_file()
+        self._update_listbox()
+
+    def _create_widgets(self) -> None:
+        """Создание всех элементов интерфейса"""
+        # Заголовок
+        title = tk.Label(
+            self.root,
+            text="🌦️ Дневник погоды",
+            font=("Arial", 16, "bold"),
+            pady=10
+        )
+        title.pack()
+
+        # Фрейм для полей ввода
+        input_frame = tk.Frame(self.root)
+        input_frame.pack(pady=10, padx=20, fill=tk.X)
+
+        # Дата
+        tk.Label(input_frame, text="Дата (ГГГГ-ММ-ДД):", font=("Arial", 10)).grid(row=0, column=0, sticky="w", pady=5)
+        self.entry_date = tk.Entry(input_frame, font=("Arial", 10), width=20)
+        self.entry_date.grid(row=0, column=1, padx=5, pady=5)
+
+        # Температура
+        tk.Label(input_frame, text="Температура (°C):", font=("Arial", 10)).grid(row=1, column=0, sticky="w", pady=5)
+        self.entry_temp = tk.Entry(input_frame, font=("Arial", 10), width=20)
+        self.entry_temp.grid(row=1, column=1, padx=5, pady=5)
+
+        # Описание
+        tk.Label(input_frame, text="Описание погоды:", font=("Arial", 10)).grid(row=2, column=0, sticky="w", pady=5)
+        self.entry_desc = tk.Entry(input_frame, font=("Arial", 10), width=20)
+        self.entry_desc.grid(row=2, column=1, padx=5, pady=5)
+
+        # Осадки (Checkbox)
+        self.precipitation_var = tk.BooleanVar()
+        check_precip = tk.Checkbutton(
+            input_frame,
+            text="Осадки",
+            variable=self.precipitation_var,
+            font=("Arial", 10)
+        )
+        check_precip.grid(row=3, column=1, sticky="w", pady=5)
+
+        # Кнопки управления
+        button_frame = tk.Frame(self.root)
+        button_frame.pack(pady=10, padx=20, fill=tk.X)
+
+        tk.Button(
+            button_frame,
+            text="➕ Добавить запись",
+            command=self._add_record,
+            bg="#4CAF50",
+            fg="white",
+            font=("Arial", 10, "bold"),
+            padx=10,
+            pady=5
+        ).pack(side=tk.LEFT, padx=5)
+
+        tk.Button(
+            button_frame,
+            text="🗑 Удалить",
+            command=self._delete_record,
+            bg="#f44336",
+            fg="white",
+            font=("Arial", 10, "bold"),
+            padx=10,
+            pady=5
+        ).pack(side=tk.LEFT, padx=5)
+
+        # Фрейм для фильтрации
+        filter_frame = tk.Frame(self.root)
+        filter_frame.pack(pady=10, padx=20, fill=tk.X)
+
+        tk.Label(filter_frame, text="Фильтр по дате (ГГГГ-ММ-ДД):", font=("Arial", 9)).pack(side=tk.LEFT)
+        self.filter_date_entry = tk.Entry(filter_frame, font=("Arial", 9), width=12)
+        self.filter_date_entry.pack(side=tk.LEFT, padx=5)
+
+        tk.Label(filter_frame, text="Фильтр по температуре (от):", font=("Arial", 9)).pack(side=tk.LEFT, padx=(10, 5))
+        self.filter_temp_entry = tk.Entry(filter_frame, font=("Arial", 9), width=5)
+        self.filter_temp_entry.pack(side=tk.LEFT)
+
+        tk.Button(
+            filter_frame,
+            text="🔍 Применить фильтр",
+            command=self._apply_filter,
+            font=("Arial", 9),
+            bg="#2196F3",
+            fg="white"
+        ).pack(side=tk.LEFT, padx=10)
+
+        tk.Button(
+            filter_frame,
+            text="🔄 Сбросить фильтр",
+            command=self._reset_filter,
+            font=("Arial", 9),
+            bg="#FF9800",
+            fg="white"
+        ).pack(side=tk.LEFT)
+
+        # Список записей
+        listbox_frame = tk.Frame(self.root)
+        listbox_frame.pack(pady=10, padx=20, fill=tk.BOTH, expand=True)
+
+        tk.Label(listbox_frame, text="📋 Записи о погоде:", font=("Arial", 10, "bold")).pack(anchor="w")
+
+        self.listbox = tk.Listbox(
+            listbox_frame,
+            font=("Arial", 10),
+            selectmode=tk.SINGLE,
+            height=12,
+            bg="#f9f9f9",
+            fg="#333"
+        )
+        self.listbox.pack(pady=5, fill=tk.BOTH, expand=True)
+
+        self.listbox.bind("<Double-Button-1>", lambda event: self._delete_record())
+
+    def _validate_date(self, date_str: str) -> bool:
+        """Проверка формата даты (ГГГГ-ММ-ДД)"""
+        try:
+            datetime.strptime(date_str, "%Y-%m-%d")
+            return True
+        except ValueError:
+            return False
+
+    def _add_record(self) -> None:
+        """Добавление новой записи"""
+        date = self.entry_date.get().strip()
+        temp = self.entry_temp.get().strip()
+        desc = self.entry_desc.get().strip()
+        precipitation = self.precipitation_var.get()
+
+        # Валидация
+        if not date or not temp or not desc:
+            messagebox.showwarning("Ошибка", "Заполните все поля!")
+            return
+
+        if not self._validate_date(date):
+            messagebox.showwarning("Ошибка", "Неверный формат даты! Используйте ГГГГ-ММ-ДД")
+            return
+
+        try:
+            temp_value = float(temp)
+        except ValueError:
+            messagebox.showwarning("Ошибка", "Температура должна быть числом!")
+            return
+
+        self.records.append({
+            "date": date,
+            "temperature": temp_value,
+            "description": desc,
+            "precipitation": precipitation
+        })
+
+        self.entry_date.delete(0, tk.END)
+        self.entry_temp.delete(0, tk.END)
+        self.entry_desc.delete(0, tk.END)
+        self.precipitation_var.set(False)
+
+        self._update_listbox()
+        self._save_to_file()
+        messagebox.showinfo("Успех", "Запись добавлена!")
+
+    def _delete_record(self) -> None:
+        """Удаление выбранной записи"""
+        selected = self.listbox.curselection()
+        if not selected:
+            messagebox.showwarning("Ошибка", "Выберите запись для удаления!")
+            return
+
+        index = selected[0]
+
+        # Определяем, какой список сейчас отображается (фильтрованный или полный)
+        if hasattr(self, 'filtered_records') and self.filtered_records is not None:
+            record = self.filtered_records[index]
+            # Находим индекс в полном списке
+            real_index = next(i for i, r in enumerate(self.records) if r == record)
+        else:
+            record = self.records[index]
+            real_index = index
+
+        if messagebox.askyesno("Подтверждение", f"Удалить запись от {record['date']}?"):
+            self.records.pop(real_index)
+            self._clear_filter()
+            self._update_listbox()
+            self._save_to_file()
+            messagebox.showinfo("Успех", "Запись удалена!")
+
+    def _apply_filter(self) -> None:
+        """Фильтрация записей по дате и температуре"""
+        filter_date = self.filter_date_entry.get().strip()
+        filter_temp = self.filter_temp_entry.get().strip()
+
+        filtered = self.records[:]
+
+        if filter_date:
+            if not self._validate_date(filter_date):
+                messagebox.showwarning("Ошибка", "Неверный формат даты в фильтре!")
+                return
+            filtered = [r for r in filtered if r["date"] == filter_date]
+
+        if filter_temp:
+            try:
+                temp_min = float(filter_temp)
+                filtered = [r for r in filtered if r["temperature"] >= temp_min]
+            except ValueError:
+                messagebox.showwarning("Ошибка", "Температура должна быть числом!")
+                return
+
+        self.filtered_records = filtered
+        self._update_listbox(filtered)
+        messagebox.showinfo("Фильтр", f"Найдено записей: {len(filtered)}")
+
+    def _reset_filter(self) -> None:
+        """Сброс фильтрации"""
+        self._clear_filter()
+        self._update_listbox()
+        messagebox.showinfo("Фильтр", "Фильтр сброшен")
+
+    def _clear_filter(self) -> None:
+        """Очистка полей фильтра и сброс статуса"""
+        self.filter_date_entry.delete(0, tk.END)
+        self.filter_temp_entry.delete(0, tk.END)
+        self.filtered_records = None
+
+    def _update_listbox(self, records=None) -> None:
+        """Обновление списка записей"""
+        self.listbox.delete(0, tk.END)
+
+        if records is None:
+            records = self.records
+
+        for r in records:
+            precip = "🌧️ Да" if r["precipitation"] else "☀️ Нет"
+            self.listbox.insert(
+                tk.END,
+                f"{r['date']} | {r['temperature']}°C | {r['description']} | {precip}"
+            )
+
+    def _save_to_file(self) -> None:
+        """Сохранение данных в JSON"""
+        try:
+            with open(self.filename, "w", encoding="utf-8") as f:
+                json.dump(self.records, f, ensure_ascii=False, indent=4)
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось сохранить файл:\n{e}")
+
+    def _load_from_file(self) -> None:
+        """Загрузка данных из JSON"""
+        if not os.path.exists(self.filename):
+            return
+
+        try:
+            with open(self.filename, "r", encoding="utf-8") as f:
+                self.records = json.load(f)
+        except json.JSONDecodeError:
+            messagebox.showerror("Ошибка", "Файл повреждён. Начинаем с пустого списка.")
+            self.records = []
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось загрузить файл:\n{e}")
+            self.records = []
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = WeatherDiaryApp(root)
+    root.mainloop()
